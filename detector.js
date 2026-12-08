@@ -35,8 +35,8 @@ function detectarTocos(cv, ret, valido, marc, P) {
     const g8 = T(new cv.Mat(H, W, cv.CV_8UC1));
     for (let i = 0; i < N; i++) { const v = invertido ? 255 - g0[i] : g0[i]; gArr[i] = v; g8.data[i] = v; }
 
-    // --- área útil: dentro da foto e fora da folha do marcador ---
-    const util = mascaraUtil(cv, T, gray, valido, marc, P, W, H);
+    // --- área útil: dentro da foto, fora do marcador e da folha/área impressa ---
+    const util = mascaraUtil(cv, T, gray, valido, marc, P, W, H, invertido);
 
     // --- sementes de revestimento (top-hat em escala reduzida) ---
     const f = 0.25;
@@ -111,10 +111,12 @@ function detectarTocos(cv, ret, valido, marc, P) {
       tocos = tocos.filter((q) => q.contraste >= 0.55 * med);
       descartados = antes - tocos.length;
     }
+    const nAntes = tocos.length;
+    tocos = tocos.filter((q) => !coladoNaBorda(q, util, W, H, P));
+    descartados += nAntes - tocos.length;
     const fin = [];
     for (const q of [...tocos].sort((a, b) => b.comp - a.comp)) {
-      const mid = mul(add(q.pa, q.pb), 0.5);
-      if (fin.some((r) => Math.hypot(...sub(mid, mul(add(r.pa, r.pb), 0.5))) < 8 * P)) continue;
+      if (fin.some((r) => mesmoToco(q, r, P))) continue;
       fin.push(q);
     }
     const final = fin.filter((q) => q.comp >= 10);
@@ -125,42 +127,94 @@ function detectarTocos(cv, ret, valido, marc, P) {
   }
 }
 
-/* área útil = dentro da foto (valido erodido 6 mm) e fora da folha branca que contém o marcador */
-function mascaraUtil(cv, T, gray, valido, marc, P, W, H) {
+/* Faixas impressas do PDF do marcador, em lados do quadrado (u →, v ↓, origem no canto sup. esq. do quadrado):
+   título, régua e instruções. Impressão reduzida escala tudo junto. Só usadas em fundo claro, onde a folha
+   se confunde com o fundo; faixas justas para não apagar tocos se o marcador foi recortado. */
+const FAIXAS_LAYOUT_UV = [
+  [-0.95, -0.47, 1.95, -0.17], // título
+  [-0.55, 1.36, 1.55, 1.64],   // régua de 100 mm
+  [-1.15, 1.70, 2.20, 2.65],   // instruções
+];
+const FOLGA_LAYOUT_MM = 2;
+
+/* área útil = dentro da foto (valido erodido 2 mm), fora do quadrado do marcador e
+   fundo escuro: fora da folha branca que contém o marcador; fundo claro: fora das faixas impressas */
+function mascaraUtil(cv, T, gray, valido, marc, P, W, H, fundoClaro) {
   const N = W * H;
-  const f = 0.25, ws = Math.max(1, Math.round(W * f)), hs = Math.max(1, Math.round(H * f));
-  const Ps = P * f;
-  const gs = T(new cv.Mat()); cv.resize(gray, gs, new cv.Size(ws, hs), 0, 0, cv.INTER_AREA);
-  const claro = T(new cv.Mat());
-  cv.threshold(gs, claro, 140, 255, cv.THRESH_BINARY);
-  const k9 = T(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size((Math.round(9 * Ps) | 1), (Math.round(9 * Ps) | 1))));
-  cv.morphologyEx(claro, claro, cv.MORPH_OPEN, k9);
-  const lab = T(new cv.Mat()), st = T(new cv.Mat()), cen = T(new cv.Mat());
-  cv.connectedComponentsWithStats(claro, lab, st, cen, 8, cv.CV_32S);
   const c = mul(marc.reduce((s, q) => add(s, q), [0, 0]), 0.25);
-  const escala = (k) => marc.map((q) => add(c, mul(sub(q, c), k))).map((q) => mul(q, f));
-  const anel = T(new cv.Mat(hs, ws, cv.CV_8UC1, new cv.Scalar(0)));
-  polyFill(cv, T, anel, escala(1.25), 255); polyFill(cv, T, anel, escala(1.0), 0);
-  const ids = new Set();
-  for (let i = 0; i < ws * hs; i++) if (anel.data[i] && claro.data[i] && lab.data32S[i]) ids.add(lab.data32S[i]);
-  const folha = T(new cv.Mat(hs, ws, cv.CV_8UC1, new cv.Scalar(0)));
-  for (let i = 0; i < ws * hs; i++) if (ids.has(lab.data32S[i])) folha.data[i] = 255;
-  polyFill(cv, T, folha, escala(1.25), 255);
-  const conts = T(new cv.MatVector()), hier = T(new cv.Mat());
-  cv.findContours(folha, conts, hier, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
-  const hulls = T(new cv.MatVector());
-  for (let i = 0; i < conts.size(); i++) { const h = new cv.Mat(); cv.convexHull(conts.get(i), h, false, true); hulls.push_back(h); h.delete(); }
-  folha.setTo(new cv.Scalar(0));
-  cv.fillPoly(folha, hulls, new cv.Scalar(255));
-  const k5 = T(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(Math.max(1, Math.round(5 * Ps)), Math.max(1, Math.round(5 * Ps)))));
-  cv.dilate(folha, folha, k5);
-  const folhaG = T(new cv.Mat()); cv.resize(folha, folhaG, new cv.Size(W, H), 0, 0, cv.INTER_NEAREST);
+  let folhaG = null;
+  if (!fundoClaro) {
+    const f = 0.25, ws = Math.max(1, Math.round(W * f)), hs = Math.max(1, Math.round(H * f));
+    const Ps = P * f;
+    const gs = T(new cv.Mat()); cv.resize(gray, gs, new cv.Size(ws, hs), 0, 0, cv.INTER_AREA);
+    const claro = T(new cv.Mat());
+    cv.threshold(gs, claro, 140, 255, cv.THRESH_BINARY);
+    const k9 = T(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size((Math.round(9 * Ps) | 1), (Math.round(9 * Ps) | 1))));
+    cv.morphologyEx(claro, claro, cv.MORPH_OPEN, k9);
+    const lab = T(new cv.Mat()), st = T(new cv.Mat()), cen = T(new cv.Mat());
+    cv.connectedComponentsWithStats(claro, lab, st, cen, 8, cv.CV_32S);
+    const escala = (k) => marc.map((q) => add(c, mul(sub(q, c), k))).map((q) => mul(q, f));
+    const anel = T(new cv.Mat(hs, ws, cv.CV_8UC1, new cv.Scalar(0)));
+    polyFill(cv, T, anel, escala(1.25), 255); polyFill(cv, T, anel, escala(1.0), 0);
+    const ids = new Set();
+    for (let i = 0; i < ws * hs; i++) if (anel.data[i] && claro.data[i] && lab.data32S[i]) ids.add(lab.data32S[i]);
+    const folha = T(new cv.Mat(hs, ws, cv.CV_8UC1, new cv.Scalar(0)));
+    for (let i = 0; i < ws * hs; i++) if (ids.has(lab.data32S[i])) folha.data[i] = 255;
+    polyFill(cv, T, folha, escala(1.25), 255);
+    const conts = T(new cv.MatVector()), hier = T(new cv.Mat());
+    cv.findContours(folha, conts, hier, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+    const hulls = T(new cv.MatVector());
+    for (let i = 0; i < conts.size(); i++) { const h = new cv.Mat(); cv.convexHull(conts.get(i), h, false, true); hulls.push_back(h); h.delete(); }
+    folha.setTo(new cv.Scalar(0));
+    cv.fillPoly(folha, hulls, new cv.Scalar(255));
+    const k5 = T(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(Math.max(1, Math.round(5 * Ps)), Math.max(1, Math.round(5 * Ps)))));
+    cv.dilate(folha, folha, k5);
+    folhaG = T(new cv.Mat()); cv.resize(folha, folhaG, new cv.Size(W, H), 0, 0, cv.INTER_NEAREST);
+  }
+  // faixas impressas (só fundo claro) + o próprio quadrado (sempre), com folga
+  const layout = T(new cv.Mat(H, W, cv.CV_8UC1, new cv.Scalar(0)));
+  const [c0, c1, , c3] = marc;
+  const pt = (u, v) => add(add(c0, mul(sub(c1, c0), u)), mul(sub(c3, c0), v));
+  if (fundoClaro) for (const [u0, v0, u1, v1] of FAIXAS_LAYOUT_UV) polyFill(cv, T, layout, [pt(u0, v0), pt(u1, v0), pt(u1, v1), pt(u0, v1)], 255);
+  polyFill(cv, T, layout, marc.map((q) => add(c, mul(sub(q, c), 1.15))), 255);
+  const kl = (Math.round(2 * FOLGA_LAYOUT_MM * P) | 1);
+  cv.dilate(layout, layout, T(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(kl, kl))));
   const valE = T(new cv.Mat());
-  const k6 = Math.max(1, Math.round(6 * P));
-  cv.erode(valido, valE, T(cv.Mat.ones(k6, k6, cv.CV_8U)));
+  const k2 = Math.max(1, Math.round(2 * P));
+  cv.erode(valido, valE, T(cv.Mat.ones(k2, k2, cv.CV_8U)));
   const util = new Uint8Array(N);
-  for (let i = 0; i < N; i++) util[i] = valE.data[i] && !folhaG.data[i] ? 1 : 0;
+  for (let i = 0; i < N; i++) util[i] = valE.data[i] && !layout.data[i] && !(folhaG && folhaG.data[i]) ? 1 : 0;
   return util;
+}
+
+/* faixa colada na borda (moldura, beira da mesa/papel): um dos lados, a 6 mm, fica fora da área útil */
+function coladoNaBorda(q, util, W, H, P) {
+  const v0 = sub(q.pb, q.pa), L = Math.hypot(...v0);
+  if (L < 1) return false;
+  const v = mul(v0, 1 / L), n = [-v[1], v[0]];
+  let pior = 0;
+  for (const lado of [-1, 1]) {
+    let k = 0;
+    for (let i = 0; i < 40; i++) {
+      const p = add(add(q.pa, mul(v, L * i / 39)), mul(n, lado * 6 * P));
+      const xi = Math.round(p[0]), yi = Math.round(p[1]);
+      if (!(xi >= 0 && yi >= 0 && xi < W && yi < H && util[yi * W + xi])) k++;
+    }
+    pior = Math.max(pior, k / 40);
+  }
+  return pior > 0.5;
+}
+
+/* q (mais curto) é parte de r? colinear (< 2,5 mm do eixo) e sobreposto: revestimento com falha gera 2 sementes */
+function mesmoToco(q, r, P) {
+  const v0 = sub(r.pb, r.pa), L = Math.hypot(...v0);
+  if (!L) return false;
+  const v = mul(v0, 1 / L), n = [-v[1], v[0]];
+  const mid = mul(add(q.pa, q.pb), 0.5);
+  if (Math.abs(dot(sub(mid, r.pa), n)) > 2.5 * P) return false;
+  const ta0 = dot(sub(q.pa, r.pa), v), tb0 = dot(sub(q.pb, r.pa), v);
+  const ta = Math.min(ta0, tb0), tb = Math.max(ta0, tb0);
+  return Math.min(tb, L) - Math.max(ta, 0) > 0.5 * (tb - ta);
 }
 
 function polyFill(cv, T, mat, pts, val) {
@@ -284,7 +338,7 @@ function medirSeg(am, m, ax, t0, t1, P) {
   const cap = Math.floor(DET_ARCO_MAX_MM * P / DET_PASSO);
   if (fa - a <= b - fb) a = Math.max(a, fa - cap); else b = Math.min(b, fb + cap);
   const ta = ponta(p, t, a, -1, P), tb = ponta(p, t, b, +1, P);
-  const margem = Math.floor(5 * P / DET_PASSO);
+  const margem = Math.floor(2 * P / DET_PASSO); // ponta a menos de ~4 mm da borda: pode continuar fora
   let naBorda = false;
   for (let k = Math.max(0, a - margem); k < a; k++) if (p[k] < -50) naBorda = true;
   for (let k = b; k < Math.min(p.length, b + margem); k++) if (p[k] < -50) naBorda = true;

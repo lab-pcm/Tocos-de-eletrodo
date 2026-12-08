@@ -89,7 +89,8 @@ Status de cada toco:
   risco de defeito (porosidade) e de dano ao porta-eletrodo. Vale um alerta ao
   soldador.
 - **VERIFICAR** (roxo): largura acima da bitola (tocos encostados ou
-  cruzados) ou ponta encostada na borda da foto ou na folha do marcador. Não
+  cruzados) ou ponta a menos de ~4 mm da borda da foto, da folha do marcador
+  ou das linhas impressas dele. Não
   entra na conta, então peça para separar e fotografar de novo.
 
 Leia também `avisos` e `incerteza_estimada_mm`. Se a incerteza passar de cerca
@@ -137,7 +138,11 @@ reflexos e marcador numa folha A4):
 5. Objetos com contraste abaixo de 55% da mediana (reflexo, beira da chapa)
    são descartados e aparecem nos `avisos`.
 
-Fundo claro é detectado automaticamente (a imagem é invertida).
+Fundo claro (papel branco) é detectado automaticamente: a imagem é invertida e,
+como a folha do marcador se confunde com o fundo, são excluídos só o quadrado e
+as faixas impressas do PDF (título, régua e instruções), localizadas pelos
+cantos do ArUco. Faixas encostadas na borda da foto (moldura, beira da mesa) e
+trechos repetidos do mesmo toco (revestimento com falha) são descartados.
 
 ## Limites honestos
 

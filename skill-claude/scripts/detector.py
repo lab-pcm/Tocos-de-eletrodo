@@ -21,9 +21,38 @@ ARCO_MAX_MM = 4.0  # na ponta do arco (sem pega) o núcleo queimado passa no má
 PASSO = 0.5      # px, amostragem ao longo do eixo
 
 
-def _mascara_util(g, valido, marc, P):
-    """Área útil = dentro da foto e fora da folha do marcador."""
-    val = cv2.erode(valido, np.ones((int(6 * P), int(6 * P)), np.uint8)) > 0
+# Áreas impressas do PDF do marcador, em lados do quadrado (u: esquerda→direita, v: cima→baixo, origem no
+# canto superior esquerdo do quadrado). Só as faixas com impressão de fato: título (15 mm acima), régua
+# (25 mm abaixo) e instruções. A impressão reduzida (ex.: 90%) escala tudo junto, então em "lados" o layout
+# não muda. Faixas justas: se o marcador foi recortado, um toco perto dele só perde o trecho dentro da faixa
+# (e vira VERIFICAR), em vez de sumir.
+FAIXAS_LAYOUT_UV = [
+    (-0.95, -0.47, 1.95, -0.17),   # título
+    (-0.55, 1.36, 1.55, 1.64),     # régua de 100 mm com números
+    (-1.15, 1.70, 2.20, 2.65),     # instruções
+]
+FOLGA_LAYOUT_MM = 2.0
+
+
+def _polis_layout(marc):
+    c0, c1, c3 = marc[0], marc[1], marc[3]
+    pt = lambda u, v: c0 + u * (c1 - c0) + v * (c3 - c0)
+    return [np.array([pt(u0, v0), pt(u1, v0), pt(u1, v1), pt(u0, v1)]) for u0, v0, u1, v1 in FAIXAS_LAYOUT_UV]
+
+
+def _mascara_util(g, valido, marc, P, fundo_claro=False):
+    """Área útil = dentro da foto, fora da área impressa do PDF do marcador e (fundo escuro) fora da folha."""
+    val = cv2.erode(valido, np.ones((int(2 * P), int(2 * P)), np.uint8)) > 0
+    layout = np.zeros(g.shape, np.uint8)
+    if fundo_claro:  # em fundo escuro a folha é achada de verdade (abaixo); o layout poderia invadir tocos
+        cv2.fillPoly(layout, [q.astype(np.int32) for q in _polis_layout(marc)], 255)
+    c = marc.mean(axis=0)
+    cv2.fillPoly(layout, [((marc - c) * 1.15 + c).astype(np.int32)], 255)  # o próprio quadrado
+    k = int(2 * FOLGA_LAYOUT_MM * P) | 1
+    layout = cv2.dilate(layout, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))) > 0
+    if fundo_claro:
+        # papel branco/fundo claro: a "folha" se confunde com o fundo; vale só o layout impresso
+        return val & ~layout
     claro = (g > 140).astype(np.uint8) * 255
     # abertura maior que a largura de um toco: só sobram áreas largas (folha), tocos não grudam nela
     claro = cv2.morphologyEx(claro, cv2.MORPH_OPEN,
@@ -41,7 +70,7 @@ def _mascara_util(g, valido, marc, P):
     for cc in cnts:
         cv2.fillPoly(folha, [cv2.convexHull(cc)], 255)
     folha = cv2.dilate(folha, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(5 * P), int(5 * P))))
-    return val & (folha == 0)
+    return val & (folha == 0) & ~layout
 
 
 def _eixo(pts, P):
@@ -179,7 +208,7 @@ def _medir(am, m, ax, t0, t1, P):
     else:
         b = min(b, fb + cap)
     ta, tb = _ponta(p, t, a, -1, P), _ponta(p, t, b, +1, P)
-    margem = int(5 * P / PASSO)
+    margem = int(2 * P / PASSO)  # ponta a menos de ~4 mm da borda da foto: pode continuar fora dela
     na_borda = bool((p[max(0, a - margem):a] < -50).any() or (p[b:b + margem] < -50).any())
     return m + ta * ax, m + tb * ax, nivel, na_borda
 
@@ -211,6 +240,43 @@ def _refinar_eixo(am, m, ax, t0, t1, P):
     return mm, (vt[0] if vt[0] @ ax >= 0 else -vt[0])
 
 
+def _colado_na_borda(q, util, P):
+    v = q["pb"] - q["pa"]
+    L = np.linalg.norm(v)
+    if L < 1:
+        return False
+    v = v / L
+    n = np.array([-v[1], v[0]])
+    H, W = util.shape
+    fora = []
+    for lado in (-1, 1):
+        k = 0
+        ts = np.linspace(0, L, 40)
+        for t in ts:
+            x, y = q["pa"] + t * v + lado * 6 * P * n
+            xi, yi = int(round(x)), int(round(y))
+            k += not (0 <= xi < W and 0 <= yi < H and util[yi, xi])
+        fora.append(k / len(ts))
+    return max(fora) > 0.5
+
+
+def _mesmo_toco(q, r, P):
+    """q (mais curto) é parte de r? Colinear (< 2,5 mm do eixo de r) e sobreposto ao longo do eixo.
+    Acontece quando o revestimento tem uma falha e cada trecho gera sua semente."""
+    v = r["pb"] - r["pa"]
+    L = np.linalg.norm(v)
+    if L == 0:
+        return False
+    v = v / L
+    n = np.array([-v[1], v[0]])
+    mid = (q["pa"] + q["pb"]) / 2
+    if abs((mid - r["pa"]) @ n) > 2.5 * P:
+        return False
+    ta, tb = sorted(((q["pa"] - r["pa"]) @ v, (q["pb"] - r["pa"]) @ v))
+    sobre = min(tb, L) - max(ta, 0)
+    return sobre > 0.5 * (tb - ta)
+
+
 def detectar_tocos(ret, valido, marc, P):
     """Devolve (tocos, info). Cada toco: pa, pb (pontas, px na imagem retificada), comprimento_mm,
     diametro_mm (largura do revestimento), contraste, na_borda."""
@@ -220,7 +286,7 @@ def detectar_tocos(ret, valido, marc, P):
     if amostra.size and np.median(amostra) > 140:  # fundo claro: revestimento escuro → inverte
         g = 255 - g
         invertido = True
-    util = _mascara_util(g if not invertido else 255 - g, valido, marc, P)
+    util = _mascara_util(g if not invertido else 255 - g, valido, marc, P, fundo_claro=invertido)
     segs = _sementes(g, util, P)
     am = _Amostrador(g.astype(np.float32), util, P)
 
@@ -238,6 +304,10 @@ def detectar_tocos(ret, valido, marc, P):
 
     # artefatos: contraste muito abaixo dos demais (beira da chapa, sombra) não é revestimento
     descartados = 0
+    # faixa colada na borda (moldura, beira da mesa/papel): um dos lados fica fora da área útil
+    antes = len(tocos)
+    tocos = [q for q in tocos if not _colado_na_borda(q, util, P)]
+    descartados += antes - len(tocos)
     if tocos:
         med = float(np.median([q["contraste"] for q in tocos]))
         antes = len(tocos)
@@ -246,8 +316,7 @@ def detectar_tocos(ret, valido, marc, P):
     # o mesmo toco achado por duas sementes: fica o mais longo
     fin = []
     for q in sorted(tocos, key=lambda q: -q["comprimento_mm"]):
-        mid = (q["pa"] + q["pb"]) / 2
-        if any(np.linalg.norm(mid - (r["pa"] + r["pb"]) / 2) < 8 * P for r in fin):
+        if any(_mesmo_toco(q, r, P) for r in fin):
             continue
         fin.append(q)
     fin = [q for q in fin if q["comprimento_mm"] >= 10]
