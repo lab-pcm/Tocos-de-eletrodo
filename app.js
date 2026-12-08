@@ -157,66 +157,21 @@ function medir(canvas, p) {
     cv.warpPerspective(um, valido, HtM, tam, cv.INTER_NEAREST, cv.BORDER_CONSTANT, new cv.Scalar(0));
     const marc = cantos.map(([x, y]) => aplicaH(Ht, x, y));
 
-    // 3) segmentação por distância de cor ao fundo (Lab)
-    const rgb = T(new cv.Mat()), lab = T(new cv.Mat());
-    cv.cvtColor(ret, rgb, cv.COLOR_RGBA2RGB);
-    cv.GaussianBlur(rgb, rgb, new cv.Size(5, 5), 0);
-    cv.cvtColor(rgb, lab, cv.COLOR_RGB2Lab);
-    const valEro = T(new cv.Mat());
-    const k15 = T(cv.Mat.ones(15, 15, cv.CV_8U));
-    cv.erode(valido, valEro, k15);
-    const L = lab.data, V = valEro.data, N = valEro.rows * valEro.cols;
-    const passo = Math.max(1, Math.floor(N / 200000));
-    const amostra = [[], [], []];
-    for (let i = 0; i < N; i += passo) if (V[i]) { amostra[0].push(L[3 * i]); amostra[1].push(L[3 * i + 1]); amostra[2].push(L[3 * i + 2]); }
-    const med = amostra.map((a) => { a.sort((x, y) => x - y); return a[a.length >> 1] || 0; });
-    const dist = new Float32Array(N);
-    let dmax = 1;
-    for (let i = 0; i < N; i++) {
-      if (!V[i]) continue;
-      const d = Math.hypot(L[3 * i] - med[0], L[3 * i + 1] - med[1], L[3 * i + 2] - med[2]);
-      dist[i] = d; if (d > dmax) dmax = d;
-    }
-    const hist = new Float64Array(256); let tot = 0;
-    for (let i = 0; i < N; i++) if (V[i]) { hist[Math.min(255, Math.floor(dist[i] * 255 / dmax))]++; tot++; }
-    const limiar = otsu(hist, tot) * dmax / 255;
-    const mask = T(new cv.Mat(valEro.rows, valEro.cols, cv.CV_8UC1, new cv.Scalar(0)));
-    const M = mask.data;
-    for (let i = 0; i < N; i++) if (V[i] && dist[i] > limiar) M[i] = 255;
-    // apaga o marcador (com folga)
-    const cx0 = marc.reduce((s, q) => s + q[0], 0) / 4, cy0 = marc.reduce((s, q) => s + q[1], 0) / 4;
-    const folga = marc.map(([x, y]) => [Math.round((x - cx0) * 1.35 + cx0), Math.round((y - cy0) * 1.35 + cy0)]);
-    const poly = T(cv.matFromArray(4, 1, cv.CV_32SC2, folga.flat()));
-    const pv = T(new cv.MatVector()); pv.push_back(poly);
-    cv.fillPoly(mask, pv, new cv.Scalar(0));
-    const k5 = T(cv.Mat.ones(5, 5, cv.CV_8U)), k9 = T(cv.Mat.ones(9, 9, cv.CV_8U));
-    cv.morphologyEx(mask, mask, cv.MORPH_OPEN, k5);
-    cv.morphologyEx(mask, mask, cv.MORPH_CLOSE, k9);
-
-    // 4) contornos → tocos
-    const conts = T(new cv.MatVector()), hier = T(new cv.Mat());
-    cv.findContours(mask, conts, hier, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
-    const tocos = [];
-    for (let i = 0; i < conts.size(); i++) {
-      const ct = conts.get(i);
-      const r = cv.minAreaRect(ct);
-      const area = cv.contourArea(ct);
-      ct.delete();
-      const w = r.size.width, h = r.size.height;
-      const comp = Math.max(w, h) / ppm, diam = Math.min(w, h) / ppm;
-      if (comp < 10 || diam < p.diamMin) continue;
-      let status = classificar(comp, p), motivo = "";
-      if (diam > p.diamMax) { status = "VERIFICAR"; motivo = "largura acima do esperado: tocos encostados/cruzados?"; }
-      else if (area / Math.max(w * h, 1) < 0.6) { status = "VERIFICAR"; motivo = "contorno irregular: toco torto, sombra ou sobreposição?"; }
-      tocos.push({ cx: r.center.x, cy: r.center.y, pts: cv.RotatedRect.points(r), comp: arred(comp), diam: arred(diam), status, motivo });
-    }
-    tocos.sort((a, b) => (Math.round(a.cy / (40 * ppm)) - Math.round(b.cy / (40 * ppm))) || (a.cx - b.cx));
+    // 3) detecção por contraste lateral ao longo do eixo (detector.js) — mede o toco inteiro, revestimento + pega
+    const achados = detectarTocos(cv, ret, valido, marc, ppm);
+    const tocos = achados.tocos.map((d) => {
+      let status = classificar(d.comp, p), motivo = "";
+      if (d.naBorda) { status = "VERIFICAR"; motivo = "ponta encostada na borda da foto ou na folha do marcador"; }
+      else if (d.diam > p.diamMax) { status = "VERIFICAR"; motivo = "largura acima do esperado: tocos encostados/cruzados?"; }
+      return { pa: d.pa, pb: d.pb, comp: arred(d.comp), diam: arred(d.diam), status, motivo };
+    });
     const custoMm = p.preco && p.compEletrodo ? p.preco / p.compEletrodo : null;
     tocos.forEach((t, i) => {
       t.n = i + 1;
       t.excesso = t.status === "DESPERDICIO" ? arred(t.comp - p.limite) : 0;
       t.custo = custoMm !== null ? Math.round(t.excesso * custoMm * 100) / 100 : null;
     });
+    const N = ret.rows * ret.cols;
 
     // 5) imagem anotada
     const vd = valido.data, rd = ret.data;
@@ -225,11 +180,14 @@ function medir(canvas, p) {
     cv.imshow(canv, ret);
     desenhar(canv.getContext("2d"), tocos, marc, ppm);
 
-    const incerteza = 2 / (ladoPxFoto / p.marcador);
+    // incerteza no comprimento: borda de cada ponta (~1,5 px da foto) + escala do marcador (1 px no lado) sobre o alvo
+    const ppmFoto = ladoPxFoto / p.marcador;
+    const incerteza = Math.hypot(1.5 / ppmFoto, p.limite * 1.0 / ladoPxFoto);
     const avisos = [];
+    if (achados.info.descartados) avisos.push(`${achados.info.descartados} objeto(s) de baixo contraste ignorado(s) (reflexo, beira da chapa ou sombra).`);
     if (ladoPxFoto < 150) avisos.push(`O marcador ocupa só ${Math.round(ladoPxFoto)} px na foto: aproxime a câmera para reduzir o erro.`);
     if (incerteza > p.tol * 0.7) avisos.push(`Resolução insuficiente para ±${p.tol} mm (incerteza estimada ≈ ${incerteza.toFixed(1)} mm). Casos perto do limite podem estar mal classificados.`);
-    if (!tocos.length) avisos.push("Nenhum toco detectado. Use fundo liso de cor contrastante e separe os tocos.");
+    if (!tocos.length) avisos.push("Nenhum toco detectado. Use fundo liso e escuro (chapa), tocos separados e o marcador na mesma superfície.");
     if (tocos.some((t) => t.status === "VERIFICAR")) avisos.push("Há tocos marcados como VERIFICAR (roxo): separe-os e fotografe de novo. Eles não entram na conta.");
     return { tocos, p, incerteza, escala: ladoPxFoto / p.marcador, avisos, custoMm, data: new Date() };
   } finally {
@@ -237,19 +195,6 @@ function medir(canvas, p) {
   }
 }
 
-function otsu(hist, total) {
-  let soma = 0; for (let i = 0; i < 256; i++) soma += i * hist[i];
-  let sB = 0, wB = 0, melhor = 0, lim = 0;
-  for (let t = 0; t < 256; t++) {
-    wB += hist[t]; if (!wB) continue;
-    const wF = total - wB; if (!wF) break;
-    sB += t * hist[t];
-    const mB = sB / wB, mF = (soma - sB) / wF;
-    const v = wB * wF * (mB - mF) ** 2;
-    if (v > melhor) { melhor = v; lim = t; }
-  }
-  return lim;
-}
 const arred = (x) => Math.round(x * 10) / 10;
 function classificar(comp, p) {
   if (comp > p.limite + p.tol) return "DESPERDICIO";
@@ -263,16 +208,22 @@ function desenhar(ctx, tocos, marc, ppm) {
   ctx.beginPath(); marc.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
   const fs = Math.max(14, Math.round(ppm * 4.2));
   ctx.font = `700 ${fs}px system-ui, sans-serif`;
-  ctx.textBaseline = "middle";
+  ctx.textBaseline = "top"; ctx.textAlign = "center";
   tocos.forEach((t) => {
-    ctx.strokeStyle = COR[t.status];
-    ctx.lineWidth = Math.max(2, ppm * 0.4);
-    ctx.beginPath(); t.pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); ctx.closePath(); ctx.stroke();
-    const txt = `${t.n}: ${fmt(t.comp)}`;
-    const x = t.cx + ppm * 4, y = t.cy;
+    const [ax, ay] = t.pa, [bx, by] = t.pb;
+    const L = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / L, ny = (bx - ax) / L, h = ppm * 3.5;
+    ctx.strokeStyle = COR[t.status]; ctx.lineWidth = Math.max(2, ppm * 0.4);
+    ctx.beginPath();
+    ctx.moveTo(ax, ay); ctx.lineTo(bx, by);                                   // comprimento medido
+    ctx.moveTo(ax - nx * h, ay - ny * h); ctx.lineTo(ax + nx * h, ay + ny * h); // ponta A
+    ctx.moveTo(bx - nx * h, by - ny * h); ctx.lineTo(bx + nx * h, by + ny * h); // ponta B
+    ctx.stroke();
+    const baixo = ay > by ? t.pa : t.pb;  // rótulo abaixo da ponta inferior
+    const txt = `${t.n}: ${fmt(t.comp)}`, x = baixo[0], y = baixo[1] + ppm * 3;
     ctx.lineWidth = fs * 0.28; ctx.strokeStyle = "rgba(255,255,255,.95)"; ctx.strokeText(txt, x, y);
     ctx.fillStyle = COR[t.status]; ctx.fillText(txt, x, y);
   });
+  ctx.textAlign = "start";
 }
 
 /* ---------- apresentação ---------- */

@@ -24,6 +24,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from detector import detectar_tocos  # noqa: E402
+
 PX_POR_MM = 8.0  # resolucao da imagem retificada (8 px = 1 mm)
 
 COR = {
@@ -70,26 +73,6 @@ def retificar(img, cantos, lado_mm):
     return ret, valido, marc
 
 
-def segmentar(ret, valido, marc):
-    """Separa objetos do fundo pela distancia de cor em relacao a cor do fundo.
-    Funciona com revestimento claro sobre fundo escuro ou vice-versa."""
-    lab = cv2.cvtColor(cv2.GaussianBlur(ret, (5, 5), 0), cv2.COLOR_BGR2LAB).astype(np.float32)
-    area_valida = cv2.erode(valido, np.ones((15, 15), np.uint8)) > 0
-    fundo = np.median(lab[area_valida], axis=0)
-    dist = np.linalg.norm(lab - fundo, axis=2)
-    dist = np.clip(dist * (255.0 / max(dist[area_valida].max(), 1)), 0, 255).astype(np.uint8)
-    limiar, _ = cv2.threshold(dist[area_valida], 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    mask = np.where((dist > limiar) & area_valida, 255, 0).astype(np.uint8)
-    # apaga o marcador (com folga) para nao ser contado como objeto
-    c = marc.mean(axis=0)
-    folga = (marc - c) * 1.35 + c
-    cv2.fillPoly(mask, [folga.astype(np.int32)], 0)
-    k = np.ones((5, 5), np.uint8)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
-    return mask
-
-
 def classificar(comp, limite, tol):
     if comp > limite + tol:
         return "DESPERDICIO"
@@ -129,27 +112,20 @@ def main():
     except ValueError as e:
         print(json.dumps({"erro": str(e)}, ensure_ascii=False))
         sys.exit(3)
-    mask = segmentar(ret, valido, marc)
-
-    conts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    achados, info = detectar_tocos(ret, valido, marc, PX_POR_MM)
     tocos, avisos = [], []
-    for c in conts:
-        (cx, cy), (w, h), ang = cv2.minAreaRect(c)
-        comp_mm, diam_mm = max(w, h) / PX_POR_MM, min(w, h) / PX_POR_MM
-        if comp_mm < 10 or diam_mm < a.diam_min:
-            continue  # sujeira, respingo, sombra
-        preench = cv2.contourArea(c) / max(w * h, 1)
-        status = classificar(comp_mm, a.limite, a.tolerancia)
-        motivo = ""
-        if diam_mm > a.diam_max:
+    for q in achados:
+        comp_mm = q["comprimento_mm"]
+        status, motivo = classificar(comp_mm, a.limite, a.tolerancia), ""
+        if q["na_borda"]:
+            status, motivo = "VERIFICAR", "toco encosta na borda da foto ou na folha do marcador: pode estar cortado"
+        elif q["diametro_mm"] > a.diam_max:
             status, motivo = "VERIFICAR", "largura acima do esperado: tocos encostados/cruzados?"
-        elif preench < 0.6:
-            status, motivo = "VERIFICAR", "contorno irregular: toco torto, sombra ou sobreposicao?"
-        tocos.append(dict(cx=cx, cy=cy, box=cv2.boxPoints(((cx, cy), (w, h), ang)),
-                          comprimento_mm=round(comp_mm, 1), diametro_mm=round(diam_mm, 1),
-                          status=status, motivo=motivo))
+        tocos.append(dict(pa=q["pa"], pb=q["pb"], comprimento_mm=round(comp_mm, 1),
+                          diametro_mm=round(q["diametro_mm"], 1), status=status, motivo=motivo))
+    if info["descartados"]:
+        avisos.append(f"{info['descartados']} objeto(s) de baixo contraste ignorado(s) (reflexo, beira da chapa ou sombra).")
 
-    tocos.sort(key=lambda t: (round(t["cy"] / (40 * PX_POR_MM)), t["cx"]))
     custo_mm = None
     if a.preco_eletrodo and a.comprimento_eletrodo:
         custo_mm = a.preco_eletrodo / a.comprimento_eletrodo
@@ -164,12 +140,16 @@ def main():
         t["excesso_mm"] = round(excesso, 1)
         t["custo_desperdicio"] = round(excesso * custo_mm, 2) if custo_mm else None
         cor = COR[t["status"]]
-        cv2.drawContours(anot, [t["box"].astype(np.int32)], 0, cor, 3)
+        pa, pb = t["pa"], t["pb"]
+        cv2.line(anot, tuple(pa.astype(int)), tuple(pb.astype(int)), cor, 3, cv2.LINE_AA)
+        nrm = np.array([-(pb - pa)[1], (pb - pa)[0]]) / max(np.linalg.norm(pb - pa), 1e-6)
+        for e in (pa, pb):  # traço nas pontas medidas
+            cv2.line(anot, tuple((e - nrm * 5 * PX_POR_MM).astype(int)), tuple((e + nrm * 5 * PX_POR_MM).astype(int)), cor, 3, cv2.LINE_AA)
+        base = pb if pb[1] >= pa[1] else pa
+        org = (int(base[0] - 6 * PX_POR_MM), int(base[1] + 9 * PX_POR_MM))
         txt = f"{n}: {t['comprimento_mm']:.1f}"
-        cv2.putText(anot, txt, (int(t["cx"]) + 12, int(t["cy"])), cv2.FONT_HERSHEY_SIMPLEX,
-                    1.4, (255, 255, 255), 7, cv2.LINE_AA)
-        cv2.putText(anot, txt, (int(t["cx"]) + 12, int(t["cy"])), cv2.FONT_HERSHEY_SIMPLEX,
-                    1.4, cor, 3, cv2.LINE_AA)
+        cv2.putText(anot, txt, org, cv2.FONT_HERSHEY_SIMPLEX, 1.3, (255, 255, 255), 7, cv2.LINE_AA)
+        cv2.putText(anot, txt, org, cv2.FONT_HERSHEY_SIMPLEX, 1.3, cor, 3, cv2.LINE_AA)
         linhas.append({k: t[k] for k in ("n", "comprimento_mm", "diametro_mm", "status",
                                           "excesso_mm", "custo_desperdicio", "motivo")})
 
@@ -187,7 +167,10 @@ def main():
     if lado_px_foto < 150:
         avisos.append(f"Marcador ocupa so {lado_px_foto:.0f} px na foto: aproxime a camera "
                       "(ideal > 300 px) para reduzir o erro de medicao.")
-    erro_px_mm = 2 / (lado_px_foto / a.marcador)  # ~2 px de incerteza de borda na foto original
+    # incerteza no comprimento de um toco do tamanho do alvo: borda das pontas (~1,5 px da foto)
+    # + escala (cantos do marcador com ~1 px de erro sobre o lado do marcador em px)
+    ppm_foto = lado_px_foto / a.marcador
+    erro_px_mm = float(np.hypot(1.5 / ppm_foto, a.limite * 1.0 / lado_px_foto))
     if erro_px_mm > a.tolerancia * 0.7:
         avisos.append(f"Resolucao insuficiente para tolerancia de +/-{a.tolerancia} mm "
                       f"(incerteza estimada ~{erro_px_mm:.1f} mm).")

@@ -5,8 +5,8 @@ Os erros mais comuns vêm de perspectiva, tocos encostados e marcador amassado.
 
 1. **Fundo liso e de cor contrastante.** Revestimento claro (cinza, bege,
    branco): use fundo escuro, como borracha preta ou MDF pintado. Revestimento
-   escuro: use fundo claro. Evite bancada riscada ou com respingos, porque
-   manchas viram "tocos".
+   escuro: use fundo claro. Chapa de aço funciona (foi a base da calibração),
+   mas evite respingos e riscos fundos alinhados com os tocos.
 2. **Tocos deitados, retos e separados**, com pelo menos 1 cm entre eles. Tocos
    encostados viram um objeto só e são marcados como VERIFICAR.
 3. **Marcador no mesmo plano dos tocos**, inteiro na foto, sem nada por cima.

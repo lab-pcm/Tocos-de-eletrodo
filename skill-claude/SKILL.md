@@ -72,8 +72,10 @@ seguindo `references/guia_foto.md`.
 
 ### 4. Conferir antes de relatar
 
-Abra a imagem anotada e verifique se cada toco foi contornado corretamente e
-se não há objeto estranho contado como toco (respingo, ferramenta, sombra).
+Abra a imagem anotada. Cada toco aparece como uma linha entre as duas pontas
+medidas, com um traço perpendicular em cada ponta. Verifique se os traços caem
+nas pontas reais (pega metálica de um lado, ponta queimada do outro) e se não
+há objeto estranho contado como toco (respingo, ferramenta, sombra).
 Isso importa porque o relatório pode ser usado para cobrar uma equipe, então um
 toco contado errado gera desgaste desnecessário. Se algo estiver errado, diga
 qual número está errado e por quê, e sugira nova foto em vez de corrigir à mão.
@@ -86,8 +88,9 @@ Status de cada toco:
   muito perto do porta-eletrodo superaquece a pega e o revestimento, aumenta o
   risco de defeito (porosidade) e de dano ao porta-eletrodo. Vale um alerta ao
   soldador.
-- **VERIFICAR** (roxo): contorno suspeito (tocos encostados, cruzados ou
-  tortos). Não entra na conta, então peça para separar e fotografar de novo.
+- **VERIFICAR** (roxo): largura acima da bitola (tocos encostados ou
+  cruzados) ou ponta encostada na borda da foto ou na folha do marcador. Não
+  entra na conta, então peça para separar e fotografar de novo.
 
 Leia também `avisos` e `incerteza_estimada_mm`. Se a incerteza passar de cerca
 de 70% da tolerância, a foto não tem resolução suficiente para separar 44 de 45
@@ -114,10 +117,38 @@ Se o usuário pedir gráfico, use barras horizontais ordenadas com os tocos em
 cinza e somente os fora do limite em destaque, com uma linha de referência no
 alvo de 44 mm e título que diga a conclusão, não o tema.
 
+## Como o script mede (para explicar resultados estranhos)
+
+`scripts/detector.py` foi calibrado com foto real (tocos sobre chapa de aço com
+reflexos e marcador numa folha A4):
+
+1. **Acha o revestimento**: regiões claras em relação ao fundo *local*
+   (top-hat), o que ignora reflexos largos da chapa. Trechos colineares do
+   mesmo toco (revestimento lascado, letras impressas) são unidos.
+2. **Mede ao longo do eixo** pelo contraste lateral: centro do toco menos as
+   faixas a 3–5 mm de cada lado. Revestimento dá contraste de 100–140, pega
+   metálica 20–35 e fundo 0–8, por isso a **pega entra na medida** e a
+   textura da chapa, em geral, não.
+3. **Pontas** onde o contraste cai a 50% do nível local, com interpolação
+   subpixel. O eixo é refeito duas vezes pela linha central real.
+4. **Regra física**: a pega fica numa ponta só. Na outra ponta (a do arco), a
+   extensão fraca além do revestimento é limitada a 4 mm, porque a textura da
+   chapa tem o mesmo contraste da pega e poderia "esticar" o toco.
+5. Objetos com contraste abaixo de 55% da mediana (reflexo, beira da chapa)
+   são descartados e aparecem nos `avisos`.
+
+Fundo claro é detectado automaticamente (a imagem é invertida).
+
 ## Limites honestos
 
 - Com marcador e foto bem tirada, o erro típico fica em ±0,3 a 0,5 mm,
   adequado para ±1 mm. Sem marcador, não meça.
+- O **tamanho real do marcador** domina o erro de escala: 1% de erro no lado
+  vira 0,44 mm num toco de 44 mm. Meça o quadrado impresso com paquímetro e
+  passe em `--marcador` (impressoras costumam reduzir: um A4 "ajustado à
+  página" sai com ~45 mm em vez de 50).
+- A ponta queimada é irregular (cone de revestimento, núcleo exposto): conte
+  com ±1 mm nela. Valide 3–4 tocos com paquímetro ao implantar.
 - A pega (ponta sem revestimento) precisa aparecer inteira. Se estiver
   encoberta, o toco sai mais curto do que é.
 - A foto é uma ferramenta de **auditoria e indicador**. Na bancada, o controle

@@ -6,7 +6,7 @@ App web que mede, por foto, o comprimento dos tocos (pontas) de eletrodos revest
 
 ## Como funciona
 1. Imprima `assets/marcador_aruco_50mm.pdf` em **tamanho real (100%)**, confira 50,0 mm com régua e cole numa placa rígida.
-2. Deite os tocos separados sobre um fundo liso e contrastante, com o marcador ao lado, no mesmo plano.
+2. Deite os tocos separados sobre um fundo escuro (borracha ou chapa de aço sem respingos), com a pega visível e o marcador ao lado, no mesmo plano.
 3. Fotografe de cima, com o celular paralelo à bancada.
 4. O app detecta o marcador (escala e correção de perspectiva), mede cada toco e classifica:
    - **OK**: dentro de alvo ± tolerância
@@ -29,6 +29,7 @@ Em 1 a 2 minutos o app fica em https://lab-pcm.github.io/Tocos-de-eletrodo/.
 
 ## Estrutura
 - `index.html`, `style.css`, `app.js`: o app (sem servidor, sem instalação)
+- `detector.js`: detecção e medição dos tocos (mesma lógica de `skill-claude/scripts/detector.py`, calibrada em foto real sobre chapa de aço)
 - `vendor/opencv.js`: OpenCV.js 5.0 (Apache 2.0), via pacote npm `@techstark/opencv-js`
 - `google-sheets/`: script da planilha (`Code.gs`) e guia de instalação
 - `assets/`: marcador para impressão e foto de exemplo
