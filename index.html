@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verificador de tocos de eletrodo</title>
+<meta name="theme-color" content="#1f2a36">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Verificador de tocos de eletrodo</h1>
+  <p class="sub">Foto dos tocos + marcador de 50 mm → comprimento de cada toco, conformidade e custo do desperdício. A foto é processada no próprio aparelho e não é enviada para nenhum servidor.</p>
+</header>
+
+<main>
+  <section class="card" id="sec-config">
+    <h2>1. Parâmetros</h2>
+    <div class="grid">
+      <label>Comprimento alvo do toco (mm)<input type="number" id="limite" step="0.5" value="44"></label>
+      <label>Tolerância ± (mm)<input type="number" id="tolerancia" step="0.1" value="1"></label>
+      <label>Lado do marcador impresso (mm)<input type="number" id="marcador" step="0.1" value="50"></label>
+      <label>Preço do eletrodo (R$/un)<input type="number" id="preco" step="0.01" placeholder="opcional"></label>
+      <label>Comprimento do eletrodo novo (mm)<input type="number" id="compEletrodo" step="1" placeholder="ex.: 350"></label>
+    </div>
+    <p class="hint">Ainda não tem o marcador? <a href="assets/marcador_aruco_50mm.pdf" target="_blank">Baixe o PDF</a>, imprima em <b>tamanho real (100%)</b>, confira os 50 mm com uma régua e cole numa placa rígida.</p>
+  </section>
+
+  <section class="card" id="sec-planilha">
+    <details id="detPlanilha">
+      <summary><h2 class="inline">Conexão com Google Sheets</h2> <span id="badgePlanilha" class="badge"></span></summary>
+      <p class="hint">Com a planilha conectada, o cadastro de colaboradores é único para todos os celulares e cada medição registrada vai para as abas <b>Medicoes</b> e <b>Tocos</b>. Sem conexão, o app funciona só neste aparelho. Instruções de instalação: <a href="https://github.com/lab-pcm/tocos-de-eletrodo/blob/main/google-sheets/LEIA-ME.md" target="_blank">guia de instalação da planilha</a>.</p>
+      <div class="grid">
+        <label>URL do aplicativo da web (Apps Script)<input type="url" id="cfgUrl" placeholder="https://script.google.com/macros/s/…/exec"></label>
+        <label>Chave de acesso<input type="text" id="cfgChave" placeholder="gerada pela função configurar()"></label>
+      </div>
+      <div class="botoes">
+        <button class="btn primario" type="button" id="btnTestarCfg">Salvar e testar conexão</button>
+        <button class="btn" type="button" id="btnLinkCfg">🔗 Copiar link de configuração</button>
+        <button class="btn" type="button" id="btnDesconectar">Desconectar</button>
+      </div>
+      <p id="msgPlanilha" class="status"></p>
+      <p class="hint">O link de configuração já leva a URL e a chave. Envie-o (ou o QR code dele) só para quem vai usar o app: ao abrir, o celular fica conectado.</p>
+    </details>
+  </section>
+
+  <section class="card" id="sec-cadastro">
+    <details id="detCadastro">
+      <summary><h2 class="inline">Cadastro de colaboradores</h2> <span id="qtdCadastro" class="badge"></span></summary>
+      <p class="hint">Só o <b>nome</b> é obrigatório. Matrícula e empresa são preenchidas automaticamente na medição a partir do nome. Colaborador desligado deve ser <b>inativado</b>, não excluído, para manter o histórico rastreável. Com a planilha conectada, também dá para cadastrar em massa colando os dados direto na aba <b>Colaboradores</b>.</p>
+      <form id="formCadastro" class="grid" autocomplete="off">
+        <label>Nome *<input type="text" id="cadNome" required maxlength="80"></label>
+        <label>Matrícula<input type="text" id="cadMatricula" maxlength="20"></label>
+        <label>Empresa<input type="text" id="cadEmpresa" maxlength="60" list="listaEmpresas" placeholder="ex.: própria, Soldatec Ltda."></label>
+        <div class="acoes-form"><button class="btn primario" type="submit" id="btnSalvarCad">Salvar</button><button class="btn oculto" type="button" id="btnCancelarCad">Cancelar edição</button></div>
+      </form>
+      <datalist id="listaEmpresas"></datalist>
+      <p id="msgCadastro" class="status"></p>
+      <div class="botoes"><button class="btn" type="button" id="btnAtualizarCad">↻ Atualizar da planilha</button></div>
+      <table id="tabCadastro"><thead><tr><th>Nome</th><th>Matrícula</th><th>Empresa</th><th>Situação</th><th></th></tr></thead><tbody></tbody></table>
+    </details>
+  </section>
+
+  <section class="card" id="sec-foto">
+    <h2>2. Foto</h2>
+    <label class="campo-soldador">Colaborador que devolveu os tocos (nome) *
+      <input type="text" id="colabNome" list="listaNomes" autocomplete="off" placeholder="Digite o nome…">
+    </label>
+    <datalist id="listaNomes"></datalist>
+    <div class="colab-info" id="colabInfo"><span>Matrícula: <b id="colabMatricula">—</b></span><span>Empresa: <b id="colabEmpresa">—</b></span></div>
+    <details>
+      <summary>Como fotografar (leia uma vez)</summary>
+      <ul>
+        <li>Tocos <b>deitados, retos e separados</b> (≥ 1 cm entre eles), pega metálica visível.</li>
+        <li>Fundo liso e <b>contrastante</b>: revestimento claro → fundo escuro.</li>
+        <li>Marcador inteiro na foto, <b>no mesmo plano</b> dos tocos.</li>
+        <li>Celular <b>paralelo à bancada</b>, de cima, a 30–50 cm. Luz difusa, sem flash.</li>
+        <li>Muitos tocos? Faça várias fotos de 15–25 tocos, cada uma com o marcador.</li>
+      </ul>
+    </details>
+    <div class="botoes">
+      <label class="btn primario" id="btnFoto">📷 Tirar / escolher foto
+        <input type="file" id="arquivo" accept="image/*" capture="environment" hidden disabled>
+      </label>
+      <button class="btn" id="btnExemplo" disabled>Testar com foto de exemplo</button>
+    </div>
+    <p id="status" class="status">Carregando motor de visão (≈13 MB, só na primeira vez)…</p>
+  </section>
+
+  <section class="card oculto" id="sec-result">
+    <h2>3. Resultado</h2>
+    <p id="conclusao" class="conclusao"></p>
+    <div class="kpis" id="kpis"></div>
+    <div id="avisos"></div>
+    <div class="canvas-wrap"><canvas id="canvasAnotado"></canvas></div>
+    <p class="legenda"><span class="dot ok"></span>OK <span class="dot desp"></span>Desperdício <span class="dot abaixo"></span>Abaixo do alvo <span class="dot verif"></span>Verificar (separar e refotografar)</p>
+    <div id="grafico"></div>
+    <table id="tabela"><thead><tr><th>Nº</th><th>Comprimento (mm)</th><th>Status</th><th>Excesso (mm)</th><th>R$</th></tr></thead><tbody></tbody></table>
+    <div class="botoes">
+      <button class="btn" id="btnCsv">⬇ Baixar CSV (Excel)</button>
+      <button class="btn" id="btnImg">⬇ Baixar imagem anotada</button>
+    </div>
+    <div class="registro" id="blocoRegistro">
+      <button class="btn primario" id="btnRegistrar">📤 Registrar na planilha</button>
+      <span id="msgRegistro" class="status"></span>
+    </div>
+    <p class="hint">Confira a imagem anotada antes de registrar: cada registro entra no indicador do colaborador.</p>
+  </section>
+</main>
+
+<footer>
+  Medição por visão computacional (OpenCV, marcador ArUco 4x4_50 id 0). Erro típico com foto bem tirada: ±0,3–0,5 mm.
+  A foto é ferramenta de auditoria. Na bancada, use também um gabarito físico de 44 mm.
+</footer>
+
+<script src="app.js"></script>
+<script async src="vendor/opencv.js" onload="opencvCarregado()"></script>
+</body>
+</html>

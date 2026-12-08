@@ -1,0 +1,57 @@
+:root{--ok:#2e8b3e;--desp:#d0312d;--abaixo:#e69500;--verif:#9b4dca;--cinza:#8a96a3;--fundo:#f4f6f8;--texto:#1f2a36}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fundo);color:var(--texto);line-height:1.45}
+header{background:#1f2a36;color:#fff;padding:18px 16px}
+header h1{margin:0;font-size:1.35rem}
+.sub{margin:6px 0 0;opacity:.85;font-size:.92rem;max-width:760px}
+main{max-width:980px;margin:0 auto;padding:12px}
+.card{background:#fff;border-radius:10px;padding:14px 16px;margin:12px 0;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.card h2{margin:0 0 10px;font-size:1.05rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+label{font-size:.85rem;color:#4a5866;display:flex;flex-direction:column;gap:4px}
+input[type=number],input[type=text],input[type=url]{font-size:1rem;padding:8px;border:1px solid #cfd6dd;border-radius:6px}
+.hint{font-size:.85rem;color:#4a5866}
+details{font-size:.9rem;margin-bottom:10px}
+.botoes{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0}
+.btn{display:inline-block;padding:11px 16px;border-radius:8px;border:1px solid #cfd6dd;background:#fff;font-size:.95rem;cursor:pointer;color:var(--texto)}
+.btn.primario{background:#1f6feb;color:#fff;border-color:#1f6feb}
+.btn[disabled],.btn.desabilitado{opacity:.5;cursor:wait}
+.status{font-size:.9rem;color:#4a5866}
+.status.erro{color:var(--desp);font-weight:600}
+.oculto{display:none}
+.conclusao{font-size:1.1rem;font-weight:600;margin:4px 0 12px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:10px}
+.kpi{border-left:4px solid var(--cinza);padding:6px 10px;background:#fafbfc}
+.kpi .v{font-size:1.4rem;font-weight:700}
+.kpi .r{font-size:.8rem;color:#4a5866}
+.kpi.ruim{border-color:var(--desp)}.kpi.ruim .v{color:var(--desp)}
+.aviso{background:#fff6e0;border-left:4px solid var(--abaixo);padding:8px 10px;margin:6px 0;font-size:.9rem}
+.canvas-wrap{overflow:auto;border:1px solid #e3e8ed;border-radius:6px}
+canvas{max-width:100%;display:block}
+.legenda{font-size:.85rem;color:#4a5866}
+.dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 10px;vertical-align:middle}
+.dot.ok{background:var(--ok)}.dot.desp{background:var(--desp)}.dot.abaixo{background:var(--abaixo)}.dot.verif{background:var(--verif)}
+#grafico{margin:12px 0}
+#grafico svg{width:100%;height:auto}
+table{width:100%;border-collapse:collapse;font-size:.9rem;margin-top:10px}
+th,td{padding:6px 8px;border-bottom:1px solid #e3e8ed;text-align:right}
+th:nth-child(3),td:nth-child(3){text-align:left}
+td.s-DESPERDICIO{color:var(--desp);font-weight:600}td.s-ABAIXO{color:var(--abaixo);font-weight:600}td.s-VERIFICAR{color:var(--verif);font-weight:600}td.s-OK{color:var(--ok)}
+footer{max-width:980px;margin:0 auto;padding:12px 16px 30px;font-size:.8rem;color:#6b7785}
+h2.inline{display:inline;font-size:1.05rem;margin:0}
+summary{cursor:pointer}
+.badge{background:#e3e8ed;border-radius:10px;padding:1px 8px;font-size:.8rem;margin-left:6px}
+.acoes-form{display:flex;gap:8px;align-items:flex-end}
+.campo-soldador{margin:4px 0 12px;font-weight:600;color:var(--texto)}
+select{font-size:1rem;padding:9px;border:1px solid #cfd6dd;border-radius:6px;background:#fff;max-width:520px}
+select.pendente{border:2px solid var(--abaixo)}
+#tabCadastro td,#tabCadastro th{text-align:left}
+#tabCadastro tr.inativo td{color:#9aa5b1}
+.link{background:none;border:none;color:#1f6feb;cursor:pointer;padding:2px 4px;font-size:.85rem}
+.ident{font-size:.92rem;color:#4a5866;margin:-6px 0 10px}
+.campo-soldador input{font-size:1rem;padding:9px;border:1px solid #cfd6dd;border-radius:6px;max-width:520px;font-weight:400}
+.campo-soldador input.pendente{border:2px solid var(--abaixo)}
+.colab-info{display:flex;gap:18px;flex-wrap:wrap;font-size:.9rem;color:#4a5866;margin:-4px 0 12px}
+.registro{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:6px;padding-top:10px;border-top:1px solid #e3e8ed}
+.badge.on{background:#dff3e3;color:#1d6b2c}.badge.off{background:#fde8d0;color:#8a4b00}
+.status.okmsg{color:var(--ok);font-weight:600}
