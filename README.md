@@ -2,7 +2,7 @@
 
 App web que mede, por foto, o comprimento dos tocos (pontas) de eletrodos revestidos e mostra quais foram consumidos até o alvo (padrão **44 mm ± 1 mm**), quanto material foi desperdiçado e quanto isso custa.
 
-**Usar:** abra **https://lab-pcm.github.io/tocos-de-eletrodo/** no celular, tire a foto dos tocos com o marcador e veja o resultado. A foto é processada no próprio aparelho e não é enviada para nenhum servidor.
+**Usar:** abra **https://lab-pcm.github.io/Tocos-de-eletrodo/** no celular, tire a foto dos tocos com o marcador e veja o resultado. A foto é processada no próprio aparelho e não é enviada para nenhum servidor.
 
 ## Como funciona
 1. Imprima `assets/marcador_aruco_50mm.pdf` em **tamanho real (100%)**, confira 50,0 mm com régua e cole numa placa rígida.
@@ -25,7 +25,7 @@ Erro típico com foto bem tirada: ±0,3 a 0,5 mm.
 
 ## Publicar no GitHub Pages
 Settings → Pages → Source: *Deploy from a branch* → Branch `main`, pasta `/ (root)` → Save.
-Em 1 a 2 minutos o app fica em https://lab-pcm.github.io/tocos-de-eletrodo/.
+Em 1 a 2 minutos o app fica em https://lab-pcm.github.io/Tocos-de-eletrodo/.
 
 ## Estrutura
 - `index.html`, `style.css`, `app.js`: o app (sem servidor, sem instalação)
