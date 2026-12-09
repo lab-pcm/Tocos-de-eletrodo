@@ -19,39 +19,60 @@ import numpy as np
 LIM_ABS = 12.0   # contraste mínimo para "ainda é toco" (fundo fica abaixo de ~8)
 ARCO_MAX_MM = 4.0  # na ponta do arco (sem pega) o núcleo queimado passa no máximo isto além do revestimento
 PASSO = 0.5      # px, amostragem ao longo do eixo
+RESGATE_FRAC = 0.5  # semente fina (< 2 mm) é reavaliada com esta fração do limiar: toco de revestimento claro
+# Candidato com contraste abaixo desta fração da mediana do lote é artefato. Na chapa (fundo escuro) os artefatos
+# medidos ficaram em 0,27-0,41 e o toco mais fraco em 0,71. No papel (fundo claro) não apareceu artefato por
+# contraste, e em lote misto o toco de revestimento claro fica em 0,67-0,74 da mediana puxada pelos escuros:
+# ali o corte é mais baixo para não perder toco de verdade.
+CONTRASTE_MIN_ESCURO = 0.55
+CONTRASTE_MIN_CLARO = 0.40
 
 
 # Áreas impressas do PDF do marcador, em lados do quadrado (u: esquerda→direita, v: cima→baixo, origem no
-# canto superior esquerdo do quadrado). Só as faixas com impressão de fato: título (15 mm acima), régua
-# (25 mm abaixo) e instruções. A impressão reduzida (ex.: 90%) escala tudo junto, então em "lados" o layout
-# não muda. Faixas justas: se o marcador foi recortado, um toco perto dele só perde o trecho dentro da faixa
-# (e vira VERIFICAR), em vez de sumir.
+# canto superior esquerdo do quadrado): título (15 mm acima), régua (25 mm abaixo) e instruções. A impressão
+# reduzida (ex.: 90%) escala tudo junto, então em "lados" o layout não muda.
+# As faixas NÃO são mascaradas: quando o marcador é recortado e colado numa folha limpa, a pega de um toco
+# pode passar por ali e seria cortada. Em vez disso, descarta-se depois o candidato que está dentro de uma
+# faixa E paralelo ao lado do quadrado (texto e régua do PDF são sempre paralelos ao marcador).
 FAIXAS_LAYOUT_UV = [
     (-0.95, -0.47, 1.95, -0.17),   # título
     (-0.55, 1.36, 1.55, 1.64),     # régua de 100 mm com números
     (-1.15, 1.70, 2.20, 2.65),     # instruções
 ]
 FOLGA_LAYOUT_MM = 2.0
+IMPRESSO_ANG_GRAUS = 10.0   # tolerância de paralelismo com o lado do marcador
+IMPRESSO_FRAC = 0.7         # fração do comprimento dentro da faixa
 
 
-def _polis_layout(marc):
-    c0, c1, c3 = marc[0], marc[1], marc[3]
-    pt = lambda u, v: c0 + u * (c1 - c0) + v * (c3 - c0)
-    return [np.array([pt(u0, v0), pt(u1, v0), pt(u1, v1), pt(u0, v1)]) for u0, v0, u1, v1 in FAIXAS_LAYOUT_UV]
+def _e_impressao(q, marc, P):
+    """Candidato é texto/régua do PDF do marcador? (dentro de uma faixa impressa e paralelo ao quadrado)"""
+    eu, ev = marc[1] - marc[0], marc[3] - marc[0]
+    v = q["pb"] - q["pa"]
+    L, lado = float(np.linalg.norm(v)), float(np.linalg.norm(eu))
+    if L < 1 or lado < 1:
+        return False
+    if abs(float(v @ eu)) / (L * lado) < np.cos(np.radians(IMPRESSO_ANG_GRAUS)):
+        return False
+    A = np.column_stack([eu, ev]).astype(np.float64)
+    f = FOLGA_LAYOUT_MM * P / lado
+    dentro = 0
+    N = 21
+    for k in range(N):
+        u, w = np.linalg.solve(A, (q["pa"] + v * k / (N - 1) - marc[0]).astype(np.float64))
+        dentro += any(u0 - f <= u <= u1 + f and v0 - f <= w <= v1 + f for u0, v0, u1, v1 in FAIXAS_LAYOUT_UV)
+    return dentro / N >= IMPRESSO_FRAC
 
 
 def _mascara_util(g, valido, marc, P, fundo_claro=False):
-    """Área útil = dentro da foto, fora da área impressa do PDF do marcador e (fundo escuro) fora da folha."""
+    """Área útil = dentro da foto, fora do quadrado do marcador e (fundo escuro) fora da folha do marcador."""
     val = cv2.erode(valido, np.ones((int(2 * P), int(2 * P)), np.uint8)) > 0
     layout = np.zeros(g.shape, np.uint8)
-    if fundo_claro:  # em fundo escuro a folha é achada de verdade (abaixo); o layout poderia invadir tocos
-        cv2.fillPoly(layout, [q.astype(np.int32) for q in _polis_layout(marc)], 255)
     c = marc.mean(axis=0)
     cv2.fillPoly(layout, [((marc - c) * 1.15 + c).astype(np.int32)], 255)  # o próprio quadrado
     k = int(2 * FOLGA_LAYOUT_MM * P) | 1
     layout = cv2.dilate(layout, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))) > 0
     if fundo_claro:
-        # papel branco/fundo claro: a "folha" se confunde com o fundo; vale só o layout impresso
+        # papel branco/fundo claro: a "folha" se confunde com o fundo; texto e régua saem depois (_e_impressao)
         return val & ~layout
     claro = (g > 140).astype(np.uint8) * 255
     # abertura maior que a largura de um toco: só sobram áreas largas (folha), tocos não grudam nela
@@ -128,10 +149,39 @@ def _sementes(g, util, P):
     segs = []
     for pts in grupos:
         m, ax, t0, t1, wd = _eixo(pts, P)
-        if (t1 - t0) / P < 5 or wd < 2 or wd > 9:
+        if (t1 - t0) / P < 5 or wd > 9:
             continue
+        if wd < 2:
+            # Revestimento claro em lote misto: o limiar vem dos tocos escuros e só a faixa de sombra própria
+            # do toco claro passa dele (semente fina). Antes de descartar como "risco fino", mede a largura
+            # de novo com metade do limiar, só no corredor em volta da semente.
+            pts = _alargar(th, pts, m, ax, t0, t1, RESGATE_FRAC * t_alto, P)
+            if pts is None:
+                continue
+            m, ax, t0, t1, wd = _eixo(pts, P)
+            if (t1 - t0) / P < 5 or wd < 2 or wd > 9:
+                continue
         segs.append(dict(m=m, ax=ax, t0=t0, t1=t1, wd=wd))
     return segs
+
+
+def _alargar(th, pts, m, ax, t0, t1, lim, P):
+    """Pixels acima de `lim` no corredor da semente fina (até 4,5 mm do eixo, 2 mm além das pontas)."""
+    H, W = th.shape
+    mg = int(5 * P)
+    x0, y0 = max(int(pts[:, 0].min()) - mg, 0), max(int(pts[:, 1].min()) - mg, 0)
+    x1, y1 = min(int(pts[:, 0].max()) + mg + 1, W), min(int(pts[:, 1].max()) + mg + 1, H)
+    roi = ((th[y0:y1, x0:x1] > lim) * 255).astype(np.uint8)
+    roi = cv2.morphologyEx(roi, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    ys, xs = np.where(roi > 0)
+    if len(xs) == 0:
+        return None
+    q = np.column_stack([xs + x0, ys + y0]).astype(np.float32)
+    d = q - m
+    tt = d @ ax
+    lat = d @ np.array([-ax[1], ax[0]], dtype=np.float32)
+    q = q[(np.abs(lat) <= 4.5 * P) & (tt >= t0 - 2 * P) & (tt <= t1 + 2 * P)]
+    return q if len(q) >= (2 * P) ** 2 else None
 
 
 class _Amostrador:
@@ -308,10 +358,16 @@ def detectar_tocos(ret, valido, marc, P):
     antes = len(tocos)
     tocos = [q for q in tocos if not _colado_na_borda(q, util, P)]
     descartados += antes - len(tocos)
+    impressos = 0
+    if invertido:  # em fundo escuro a folha do marcador inteira já está fora da área útil
+        antes = len(tocos)
+        tocos = [q for q in tocos if not _e_impressao(q, marc, P)]
+        impressos = antes - len(tocos)
     if tocos:
         med = float(np.median([q["contraste"] for q in tocos]))
         antes = len(tocos)
-        tocos = [q for q in tocos if q["contraste"] >= 0.55 * med]
+        frac = CONTRASTE_MIN_CLARO if invertido else CONTRASTE_MIN_ESCURO
+        tocos = [q for q in tocos if q["contraste"] >= frac * med]
         descartados += antes - len(tocos)
     # o mesmo toco achado por duas sementes: fica o mais longo
     fin = []
@@ -321,4 +377,4 @@ def detectar_tocos(ret, valido, marc, P):
         fin.append(q)
     fin = [q for q in fin if q["comprimento_mm"] >= 10]
     fin.sort(key=lambda q: ((q["pa"][1] + q["pb"][1]) / 2 // (60 * P), (q["pa"][0] + q["pb"][0]) / 2))
-    return fin, dict(sementes=len(segs), descartados=descartados, fundo_claro=invertido)
+    return fin, dict(sementes=len(segs), descartados=descartados, impressos=impressos, fundo_claro=invertido)

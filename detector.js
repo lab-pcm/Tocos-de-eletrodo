@@ -5,13 +5,20 @@
  * - medida = CONTRASTE LATERAL ao longo do eixo (centro do toco − faixas ao lado, a 3–5 mm):
  *   revestimento ≈ 100–140, pega metálica ≈ 20–35, fundo ≈ 0–8 → a pega entra na medida, a textura não;
  * - pontas onde o contraste cai a 50% do nível local (borda física), com interpolação;
- * - eixo refeito pela linha central real (cortes a cada 2 mm) para revestimento lascado/pega torta.
+ * - eixo refeito pela linha central real (cortes a cada 2 mm) para revestimento lascado/pega torta;
+ * - lote misto: semente fina de toco de revestimento claro é reavaliada com meio limiar antes de ser descartada.
  */
 "use strict";
 
 const DET_LIM_ABS = 12;   // contraste mínimo para "ainda é toco"
 const DET_PASSO = 0.5;    // px ao longo do eixo
 const DET_ARCO_MAX_MM = 4; // na ponta do arco (sem pega) o núcleo queimado passa no máximo isto além do revestimento
+const DET_RESGATE_FRAC = 0.5; // semente fina (< 2 mm) é reavaliada com esta fração do limiar: toco de revestimento claro
+// Candidato com contraste abaixo desta fração da mediana do lote é artefato. Na chapa (fundo escuro) os artefatos
+// ficaram em 0,27-0,41 e o toco mais fraco em 0,71. No papel não apareceu artefato por contraste, e em lote misto
+// o toco de revestimento claro fica em 0,67-0,74 da mediana puxada pelos escuros: ali o corte é mais baixo.
+const DET_CONTRASTE_MIN_ESCURO = 0.55;
+const DET_CONTRASTE_MIN_CLARO = 0.40;
 
 function detectarTocos(cv, ret, valido, marc, P) {
   const lixo = [];
@@ -53,7 +60,7 @@ function detectarTocos(cv, ret, valido, marc, P) {
       if (!util[i]) continue;
       const v = Math.max(0, g8.data[i] - fundo.data[i]); th[i] = v; hist[Math.min(255, v | 0)]++; nUtil++;
     }
-    if (!nUtil) return { tocos: [], info: { sementes: 0, descartados: 0, fundoClaro: invertido } };
+    if (!nUtil) return { tocos: [], info: { sementes: 0, descartados: 0, impressos: 0, fundoClaro: invertido } };
     let acc = 0, p99 = 255;
     for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= 0.99 * nUtil) { p99 = v; break; } }
     const tAlto = Math.max(60, p99 * 0.6);
@@ -88,7 +95,21 @@ function detectarTocos(cv, ret, valido, marc, P) {
         }
       }
     }
-    const segs = grupos.map((pts) => eixo(pts, P)).filter((e) => (e.t1 - e.t0) / P >= 5 && e.wd >= 2 && e.wd <= 9);
+    const segs = [];
+    for (const pts of grupos) {
+      let e = eixo(pts, P);
+      if ((e.t1 - e.t0) / P < 5 || e.wd > 9) continue;
+      if (e.wd < 2) {
+        // Revestimento claro em lote misto: o limiar vem dos tocos escuros e só a faixa de sombra própria do toco
+        // claro passa dele (semente fina). Antes de descartar como "risco fino", mede a largura de novo com metade
+        // do limiar, só no corredor em volta da semente.
+        const largo = alargar(cv, T, th, W, H, pts, e, DET_RESGATE_FRAC * tAlto, P);
+        if (!largo) continue;
+        e = eixo(largo, P);
+        if ((e.t1 - e.t0) / P < 5 || e.wd < 2 || e.wd > 9) continue;
+      }
+      segs.push(e);
+    }
 
     // --- medição por contraste lateral ---
     const am = amostrador(gArr, util, W, H, P);
@@ -105,15 +126,22 @@ function detectarTocos(cv, ret, valido, marc, P) {
       tocos.push({ pa: r.pa, pb: r.pb, comp: Math.hypot(r.pb[0] - r.pa[0], r.pb[1] - r.pa[1]) / P, diam: s.wd, contraste: r.nivel, naBorda: r.naBorda });
     }
     let descartados = 0;
-    if (tocos.length) {
-      const med = mediana(tocos.map((q) => q.contraste));
-      const antes = tocos.length;
-      tocos = tocos.filter((q) => q.contraste >= 0.55 * med);
-      descartados = antes - tocos.length;
-    }
     const nAntes = tocos.length;
     tocos = tocos.filter((q) => !coladoNaBorda(q, util, W, H, P));
     descartados += nAntes - tocos.length;
+    let impressos = 0;
+    if (invertido) { // em fundo escuro a folha do marcador inteira já está fora da área útil
+      const antes = tocos.length;
+      tocos = tocos.filter((q) => !eImpressao(q, marc, P));
+      impressos = antes - tocos.length;
+    }
+    if (tocos.length) {
+      const med = mediana(tocos.map((q) => q.contraste));
+      const antes = tocos.length;
+      const frac = invertido ? DET_CONTRASTE_MIN_CLARO : DET_CONTRASTE_MIN_ESCURO;
+      tocos = tocos.filter((q) => q.contraste >= frac * med);
+      descartados += antes - tocos.length;
+    }
     const fin = [];
     for (const q of [...tocos].sort((a, b) => b.comp - a.comp)) {
       if (fin.some((r) => mesmoToco(q, r, P))) continue;
@@ -121,24 +149,70 @@ function detectarTocos(cv, ret, valido, marc, P) {
     }
     const final = fin.filter((q) => q.comp >= 10);
     final.sort((a, b) => (Math.floor((a.pa[1] + a.pb[1]) / 2 / (60 * P)) - Math.floor((b.pa[1] + b.pb[1]) / 2 / (60 * P))) || ((a.pa[0] + a.pb[0]) - (b.pa[0] + b.pb[0])));
-    return { tocos: final, info: { sementes: segs.length, descartados, fundoClaro: invertido } };
+    return { tocos: final, info: { sementes: segs.length, descartados, impressos, fundoClaro: invertido } };
   } finally {
     lixo.forEach((m) => { try { m.delete(); } catch (_) {} });
   }
 }
 
 /* Faixas impressas do PDF do marcador, em lados do quadrado (u →, v ↓, origem no canto sup. esq. do quadrado):
-   título, régua e instruções. Impressão reduzida escala tudo junto. Só usadas em fundo claro, onde a folha
-   se confunde com o fundo; faixas justas para não apagar tocos se o marcador foi recortado. */
+   título, régua e instruções. Impressão reduzida escala tudo junto.
+   As faixas NÃO são mascaradas: com o marcador recortado e colado numa folha limpa, a pega de um toco pode
+   passar por ali e seria cortada. Em vez disso descarta-se depois o candidato que está dentro de uma faixa E
+   paralelo ao lado do quadrado (texto e régua do PDF são sempre paralelos ao marcador). */
 const FAIXAS_LAYOUT_UV = [
   [-0.95, -0.47, 1.95, -0.17], // título
   [-0.55, 1.36, 1.55, 1.64],   // régua de 100 mm
   [-1.15, 1.70, 2.20, 2.65],   // instruções
 ];
 const FOLGA_LAYOUT_MM = 2;
+const IMPRESSO_ANG_GRAUS = 10; // tolerância de paralelismo com o lado do marcador
+const IMPRESSO_FRAC = 0.7;     // fração do comprimento dentro da faixa
 
-/* área útil = dentro da foto (valido erodido 2 mm), fora do quadrado do marcador e
-   fundo escuro: fora da folha branca que contém o marcador; fundo claro: fora das faixas impressas */
+/* candidato é texto/régua do PDF do marcador? (dentro de uma faixa impressa e paralelo ao quadrado) */
+function eImpressao(q, marc, P) {
+  const eu = sub(marc[1], marc[0]), ev = sub(marc[3], marc[0]);
+  const v = sub(q.pb, q.pa), L = Math.hypot(...v), lado = Math.hypot(...eu);
+  if (L < 1 || lado < 1) return false;
+  if (Math.abs(dot(v, eu)) / (L * lado) < Math.cos(IMPRESSO_ANG_GRAUS * Math.PI / 180)) return false;
+  const det = eu[0] * ev[1] - eu[1] * ev[0];
+  if (!det) return false;
+  const f = FOLGA_LAYOUT_MM * P / lado, N = 21;
+  let dentro = 0;
+  for (let k = 0; k < N; k++) {
+    const d = sub(add(q.pa, mul(v, k / (N - 1))), marc[0]);
+    const u = (d[0] * ev[1] - d[1] * ev[0]) / det, w = (eu[0] * d[1] - eu[1] * d[0]) / det;
+    if (FAIXAS_LAYOUT_UV.some(([u0, v0, u1, v1]) => u >= u0 - f && u <= u1 + f && w >= v0 - f && w <= v1 + f)) dentro++;
+  }
+  return dentro / N >= IMPRESSO_FRAC;
+}
+
+/* pixels acima de `lim` no corredor da semente fina (até 4,5 mm do eixo, 2 mm além das pontas) */
+function alargar(cv, T, th, W, H, flat, e, lim, P) {
+  let xa = Infinity, ya = Infinity, xb = -Infinity, yb = -Infinity;
+  for (let i = 0; i < flat.length; i += 2) {
+    if (flat[i] < xa) xa = flat[i]; if (flat[i] > xb) xb = flat[i];
+    if (flat[i + 1] < ya) ya = flat[i + 1]; if (flat[i + 1] > yb) yb = flat[i + 1];
+  }
+  const mg = Math.floor(5 * P);
+  const x0 = Math.max(xa - mg, 0), y0 = Math.max(ya - mg, 0), x1 = Math.min(xb + mg + 1, W), y1 = Math.min(yb + mg + 1, H);
+  const w = x1 - x0, h = y1 - y0;
+  if (w <= 0 || h <= 0) return null;
+  const roi = T(new cv.Mat(h, w, cv.CV_8UC1, new cv.Scalar(0)));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (th[(y + y0) * W + x + x0] > lim) roi.data[y * w + x] = 255;
+  cv.morphologyEx(roi, roi, cv.MORPH_OPEN, T(cv.Mat.ones(5, 5, cv.CV_8U)));
+  const nrm = [-e.ax[1], e.ax[0]], out = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!roi.data[y * w + x]) continue;
+    const dx = x + x0 - e.m[0], dy = y + y0 - e.m[1];
+    const t = dx * e.ax[0] + dy * e.ax[1], lat = dx * nrm[0] + dy * nrm[1];
+    if (Math.abs(lat) <= 4.5 * P && t >= e.t0 - 2 * P && t <= e.t1 + 2 * P) out.push(x + x0, y + y0);
+  }
+  return out.length / 2 >= (2 * P) ** 2 ? out : null;
+}
+
+/* área útil = dentro da foto (valido erodido 2 mm), fora do quadrado do marcador e, em fundo escuro,
+   fora da folha branca que contém o marcador (em fundo claro, texto e régua saem depois: eImpressao) */
 function mascaraUtil(cv, T, gray, valido, marc, P, W, H, fundoClaro) {
   const N = W * H;
   const c = mul(marc.reduce((s, q) => add(s, q), [0, 0]), 0.25);
@@ -171,11 +245,8 @@ function mascaraUtil(cv, T, gray, valido, marc, P, W, H, fundoClaro) {
     cv.dilate(folha, folha, k5);
     folhaG = T(new cv.Mat()); cv.resize(folha, folhaG, new cv.Size(W, H), 0, 0, cv.INTER_NEAREST);
   }
-  // faixas impressas (só fundo claro) + o próprio quadrado (sempre), com folga
+  // o próprio quadrado, com folga
   const layout = T(new cv.Mat(H, W, cv.CV_8UC1, new cv.Scalar(0)));
-  const [c0, c1, , c3] = marc;
-  const pt = (u, v) => add(add(c0, mul(sub(c1, c0), u)), mul(sub(c3, c0), v));
-  if (fundoClaro) for (const [u0, v0, u1, v1] of FAIXAS_LAYOUT_UV) polyFill(cv, T, layout, [pt(u0, v0), pt(u1, v0), pt(u1, v1), pt(u0, v1)], 255);
   polyFill(cv, T, layout, marc.map((q) => add(c, mul(sub(q, c), 1.15))), 255);
   const kl = (Math.round(2 * FOLGA_LAYOUT_MM * P) | 1);
   cv.dilate(layout, layout, T(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(kl, kl))));

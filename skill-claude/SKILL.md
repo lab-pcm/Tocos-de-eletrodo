@@ -135,14 +135,26 @@ reflexos e marcador numa folha A4):
 4. **Regra física**: a pega fica numa ponta só. Na outra ponta (a do arco), a
    extensão fraca além do revestimento é limitada a 4 mm, porque a textura da
    chapa tem o mesmo contraste da pega e poderia "esticar" o toco.
-5. Objetos com contraste abaixo de 55% da mediana (reflexo, beira da chapa)
-   são descartados e aparecem nos `avisos`.
+5. Objetos com contraste muito abaixo da mediana do lote (reflexo, beira da
+   chapa) são descartados e aparecem nos `avisos`: abaixo de 55% em fundo
+   escuro e de 40% em fundo claro.
+6. **Lote misto (revestimento escuro e claro na mesma foto)**: o limiar que
+   acha o revestimento é puxado pelos tocos escuros, e o toco claro só passa
+   dele na faixa fina da própria sombra. Essa semente fina (< 2 mm) é medida
+   de novo com metade do limiar antes de ser descartada como risco.
 
 Fundo claro (papel branco) é detectado automaticamente: a imagem é invertida e,
-como a folha do marcador se confunde com o fundo, são excluídos só o quadrado e
-as faixas impressas do PDF (título, régua e instruções), localizadas pelos
-cantos do ArUco. Faixas encostadas na borda da foto (moldura, beira da mesa) e
-trechos repetidos do mesmo toco (revestimento com falha) são descartados.
+como a folha do marcador se confunde com o fundo, só o quadrado do marcador é
+excluído. Texto e régua do PDF são descartados depois, por posição (faixas do
+layout localizadas pelos cantos do ArUco) **e** por serem paralelos ao
+quadrado. Assim, com o marcador recortado e colado numa folha limpa, a pega de
+um toco que passe perto dele não é cortada. Faixas encostadas na borda da foto
+(moldura, beira da mesa) e trechos repetidos do mesmo toco (revestimento com
+falha) também são descartados.
+
+**Confira sempre a contagem**: o número de tocos medidos tem de bater com o
+número de tocos na foto. Revestimento branco sobre papel branco, com luz
+difusa, tem pouco contraste e pode não ser achado; nesse caso use fundo escuro.
 
 ## Limites honestos
 

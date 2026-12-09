@@ -250,7 +250,9 @@ function mostrar(r) {
   $("conclusao").textContent = concl;
   let ident = $("ident");
   if (!ident) { ident = document.createElement("p"); ident.id = "ident"; ident.className = "ident"; $("conclusao").after(ident); }
-  ident.textContent = `Colaborador: ${rotuloColab(p.colaborador)} · ${r.data.toLocaleString("pt-BR")}`;
+  // o lado do marcador entra na linha de identificação: é ele que define a escala, e um valor errado
+  // (ex.: 50 mm com marcador impresso em 45 mm) desloca todas as medidas na mesma proporção
+  ident.textContent = `Colaborador: ${rotuloColab(p.colaborador)} · marcador de ${fmt(p.marcador)} mm · ${r.data.toLocaleString("pt-BR")}`;
 
   const kpi = (v, r, ruim) => `<div class="kpi${ruim ? " ruim" : ""}"><div class="v">${v}</div><div class="r">${r}</div></div>`;
   $("kpis").innerHTML =
