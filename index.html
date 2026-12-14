@@ -10,7 +10,7 @@
 <body>
 <header>
   <h1>Verificador de tocos de eletrodo</h1>
-  <p class="sub">Foto dos tocos + marcador de 50 mm → comprimento de cada toco, conformidade e custo do desperdício. A foto é processada no próprio aparelho e não é enviada para nenhum servidor.</p>
+  <p class="sub">Fotos dos tocos + marcador de 50 mm → comprimento de cada toco, conformidade e custo do desperdício projetado para o lote entregue. A foto é processada no próprio aparelho e não é enviada para nenhum servidor.</p>
 </header>
 
 <main>
@@ -20,9 +20,11 @@
       <label>Comprimento alvo do toco (mm)<input type="number" id="limite" step="0.5" value="44"></label>
       <label>Tolerância ± (mm)<input type="number" id="tolerancia" step="0.1" value="1"></label>
       <label>Lado do marcador impresso (mm)<input type="number" id="marcador" step="0.1" value="50"></label>
-      <label>Preço do eletrodo (R$/un)<input type="number" id="preco" step="0.01" placeholder="opcional"></label>
+      <label>Preço do eletrodo (R$/kg)<input type="number" id="precoKg" step="0.01" value="18"></label>
+      <label>Eletrodos por kg (un/kg)<input type="number" id="eletrodosKg" step="1" value="44"></label>
       <label>Comprimento do eletrodo novo (mm)<input type="number" id="compEletrodo" step="1" placeholder="ex.: 350"></label>
     </div>
+    <p class="hint" id="custoInfo"></p>
     <p class="hint">Ainda não tem o marcador? <a href="assets/marcador_aruco_50mm.pdf" target="_blank">Baixe o PDF</a>, imprima em <b>tamanho real (100%)</b>, meça o quadrado com uma régua e cole numa placa rígida. Se ele não tiver 50 mm (ex.: 45 mm), digite o valor medido em <b>Lado do marcador impresso</b>: é ele que define a escala de todas as medidas.</p>
   </section>
 
@@ -62,12 +64,17 @@
   </section>
 
   <section class="card" id="sec-foto">
-    <h2>2. Foto</h2>
+    <h2>2. Lote e fotos</h2>
     <label class="campo-soldador">Colaborador que devolveu os tocos (nome) *
       <input type="text" id="colabNome" list="listaNomes" autocomplete="off" placeholder="Digite o nome…">
     </label>
     <datalist id="listaNomes"></datalist>
     <div class="colab-info" id="colabInfo"><span>Matrícula: <b id="colabMatricula">—</b></span><span>Empresa: <b id="colabEmpresa">—</b></span></div>
+    <div class="grid">
+      <label>Eletrodos entregues no lote (un)<input type="number" id="entregues" min="1" step="1" placeholder="ex.: 5000"></label>
+      <label>Referência do lote<input type="text" id="refLote" maxlength="60" placeholder="ex.: Semana 50, OS 12345"></label>
+    </div>
+    <p class="hint">Lote = eletrodos entregues ao colaborador no período. Todas as fotos dos tocos devolvidos somam uma única amostra e, com a quantidade entregue, o app projeta o custo do desperdício do lote inteiro. Quanto mais tocos medidos, mais estreita a faixa da projeção (o ideal é medir todos).</p>
     <details>
       <summary>Como fotografar (leia uma vez)</summary>
       <ul>
@@ -79,32 +86,50 @@
       </ul>
     </details>
     <div class="botoes">
-      <label class="btn primario" id="btnFoto">📷 Tirar / escolher foto
+      <label class="btn primario" id="btnArquivos">🗂 Escolher foto(s) do computador
+        <input type="file" id="arquivos" accept="image/*,.heic,.heif" multiple hidden disabled>
+      </label>
+      <label class="btn" id="btnPasta">📁 Escolher pasta inteira
+        <input type="file" id="pasta" webkitdirectory multiple hidden disabled>
+      </label>
+      <label class="btn" id="btnFoto">📷 Tirar foto (celular/tablet)
         <input type="file" id="arquivo" accept="image/*" capture="environment" hidden disabled>
       </label>
       <button class="btn" id="btnExemplo" disabled>Testar com foto de exemplo</button>
     </div>
+    <p class="hint">No computador, dá para selecionar várias fotos de uma vez (Ctrl ou Shift), escolher a pasta inteira ou arrastar as fotos e soltar aqui. Elas são processadas uma a uma e somadas no mesmo lote.</p>
     <p id="status" class="status">Carregando motor de visão (≈13 MB, só na primeira vez)…</p>
   </section>
 
   <section class="card oculto" id="sec-result">
-    <h2>3. Resultado</h2>
+    <h2>3. Resultado do lote</h2>
     <p id="conclusao" class="conclusao"></p>
+    <p id="ident" class="ident"></p>
+    <div class="kpis" id="kpisProj"></div>
+    <div id="graficoProj"></div>
+    <div id="avisosLote"></div>
+    <h3 id="tituloAmostra">Amostra medida</h3>
     <div class="kpis" id="kpis"></div>
-    <div id="avisos"></div>
-    <div class="canvas-wrap"><canvas id="canvasAnotado"></canvas></div>
-    <p class="legenda"><span class="dot ok"></span>OK <span class="dot desp"></span>Desperdício <span class="dot abaixo"></span>Abaixo do alvo <span class="dot verif"></span>Verificar (separar e refotografar)</p>
-    <div id="grafico"></div>
-    <table id="tabela"><thead><tr><th>Nº</th><th>Comprimento (mm)</th><th>Status</th><th>Excesso (mm)</th><th>R$</th></tr></thead><tbody></tbody></table>
+    <h3>Fotos do lote</h3>
+    <div id="listaFotos" class="lista-fotos"></div>
+    <div id="detalheFoto">
+      <h3 id="tituloFoto"></h3>
+      <div id="avisos"></div>
+      <div class="canvas-wrap"><img id="imgAnotada" alt="Foto anotada com o comprimento de cada toco"></div>
+      <p class="legenda"><span class="dot ok"></span>OK <span class="dot desp"></span>Desperdício <span class="dot abaixo"></span>Abaixo do alvo <span class="dot verif"></span>Verificar (separar e refotografar)</p>
+      <div id="grafico"></div>
+      <table id="tabela"><thead><tr><th>Nº</th><th>Comprimento (mm)</th><th>Status</th><th>Excesso (mm)</th><th>R$</th></tr></thead><tbody></tbody></table>
+    </div>
     <div class="botoes">
-      <button class="btn" id="btnCsv">⬇ Baixar CSV (Excel)</button>
-      <button class="btn" id="btnImg">⬇ Baixar imagem anotada</button>
+      <button class="btn" id="btnCsv">⬇ Baixar CSV do lote (Excel)</button>
+      <button class="btn" id="btnImg">⬇ Baixar imagem anotada desta foto</button>
+      <button class="btn" id="btnNovoLote">＋ Iniciar novo lote</button>
     </div>
     <div class="registro" id="blocoRegistro">
-      <button class="btn primario" id="btnRegistrar">📤 Registrar na planilha</button>
+      <button class="btn primario" id="btnRegistrar">📤 Registrar lote na planilha</button>
       <span id="msgRegistro" class="status"></span>
     </div>
-    <p class="hint">Confira a imagem anotada antes de registrar: a quantidade de tocos medidos tem de bater com a da foto, e cada registro entra no indicador do colaborador.</p>
+    <p class="hint">Confira a imagem anotada de cada foto antes de registrar: a quantidade de tocos medidos tem de bater com a da foto, e cada registro entra no indicador do colaborador. Para acrescentar fotos a este lote, use os botões da seção 2.</p>
   </section>
 </main>
 
