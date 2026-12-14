@@ -1,17 +1,15 @@
-/**
- * Verificador de tocos de eletrodo — back-end na Planilha Google (Apps Script)
- *
- * Abas criadas por configurar():
- *   Colaboradores : Nome | Matrícula | Empresa | Ativo        (base de cadastro; pode ser editada direto aqui)
- *   Medicoes      : uma linha por foto registrada (resumo)
- *   Tocos         : uma linha por toco medido (detalhe)
- *   Lotes         : uma linha por lote entregue (amostra de várias fotos + projeção do custo do desperdício)
- *
- * Atualizando de uma versão anterior: basta colar este código e publicar uma nova versão da implantação.
- * A aba Lotes e as colunas "ID lote" são criadas sozinhas no primeiro registro.
- *
- * Instalação: veja LEIA-ME.md nesta mesma pasta.
- */
+// Verificador de tocos de eletrodo — back-end na Planilha Google (Apps Script)
+//
+// Abas criadas por configurar():
+//   Colaboradores : Nome | Matrícula | Empresa | Ativo        (base de cadastro; pode ser editada direto aqui)
+//   Medicoes      : uma linha por foto registrada (resumo)
+//   Tocos         : uma linha por toco medido (detalhe)
+//   Lotes         : uma linha por lote entregue (amostra de várias fotos + projeção do custo do desperdício)
+//
+// Atualizando de uma versão anterior: basta colar este código e publicar uma nova versão da implantação.
+// A aba Lotes e as colunas "ID lote" são criadas sozinhas no primeiro registro.
+//
+// Instalação: veja LEIA-ME.md nesta mesma pasta.
 
 const ABA_COLAB = 'Colaboradores';
 const ABA_MED = 'Medicoes';
